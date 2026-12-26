@@ -1,0 +1,56 @@
+name: Build HideNavPill
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK / build-tools
+        run: |
+          set -e
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "SDK=$SDK"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" "platforms;android-35" "build-tools;35.0.0" >/dev/null || true
+          BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -n 1)
+          echo "BT=$BT"
+          echo "$BT" >> $GITHUB_PATH
+
+      - name: Prepare dependencies
+        run: |
+          set -e
+          curl -fL -o ../api-82.jar "https://repo1.maven.org/maven2/de/robv/android/xposed/api/82/api-82.jar"
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          AJAR="$SDK/platforms/android-35/android.jar"
+          if [ ! -f "$AJAR" ]; then
+            AJAR=$(ls -d "$SDK"/platforms/android-*/android.jar | sort -V | tail -n 1)
+          fi
+          echo "AJAR=$AJAR"
+          cp "$AJAR" ../android-all.jar
+          sed -i 's/\r$//' build.sh
+          chmod +x build.sh
+          ls -lh ../api-82.jar ../android-all.jar
+
+      - name: Build
+        run: ./build.sh
+
+      - name: Upload APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: HideNavPill-apk
+          path: |
+            *.apk
+            **/*.apk
+            ../*.apk

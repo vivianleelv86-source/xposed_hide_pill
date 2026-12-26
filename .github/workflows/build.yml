@@ -22,6 +22,7 @@ jobs:
           set -e
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           echo "SDK=$SDK"
+          # 确保所需的平台和构建工具已安装
           yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" "platforms;android-35" "build-tools;35.0.0" >/dev/null || true
           BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -n 1)
           echo "BT=$BT"
@@ -30,7 +31,10 @@ jobs:
       - name: Prepare dependencies
         run: |
           set -e
-          curl -fL -o ../api-82.jar "https://repo1.maven.org/maven2/de/robv/android/xposed/api/82/api-82.jar"
+          # 1. 从 Xposed 官方仓库下载 api-82.jar
+          curl -fL -o ../api-82.jar "https://api.xposed.info/de/robv/android/xposed/api/82/api-82.jar"
+
+          # 2. 准备 android-all.jar (使用 Robolectric 的 Maven 镜像)
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           AJAR="$SDK/platforms/android-35/android.jar"
           if [ ! -f "$AJAR" ]; then
@@ -38,6 +42,8 @@ jobs:
           fi
           echo "AJAR=$AJAR"
           cp "$AJAR" ../android-all.jar
+
+          # 处理脚本换行符并赋权
           sed -i 's/\r$//' build.sh
           chmod +x build.sh
           ls -lh ../api-82.jar ../android-all.jar
@@ -53,4 +59,4 @@ jobs:
           path: |
             *.apk
             **/*.apk
-            ../*.apk
+          # 注意：这里不再包含 ../*.apk，因为上传路径不允许使用 ..

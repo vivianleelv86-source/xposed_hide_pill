@@ -70,7 +70,7 @@ jobs:
           txt = txt[:m.end()] + inject_call + txt[m.end():]
 
           helper = '''
-              private static void octHideBlankBarFix(de.robv.android.xposed.XC_LoadPackage.LoadPackageParam lpparam) {
+              private static void octHideBlankBarFix(de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam lpparam) {
                   String pkg = lpparam.packageName;
                   if ("com.google.android.inputmethod.latin".equals(pkg) || pkg.contains("inputmethod")) {
                       try {

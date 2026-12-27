@@ -1,4 +1,4 @@
-name: Build HideNavPill
+name: Build HideNavPill Patched
 
 on:
   push:
@@ -21,32 +21,102 @@ jobs:
         run: |
           set -e
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          echo "SDK=$SDK"
-          # 确保所需的平台和构建工具已安装
           yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" "platforms;android-35" "build-tools;35.0.0" >/dev/null || true
           BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -n 1)
-          echo "BT=$BT"
           echo "$BT" >> $GITHUB_PATH
 
       - name: Prepare dependencies
         run: |
           set -e
-          # 1. 从 Xposed 官方仓库下载 api-82.jar
           curl -fL -o ../api-82.jar "https://api.xposed.info/de/robv/android/xposed/api/82/api-82.jar"
-
-          # 2. 准备 android-all.jar (使用 Robolectric 的 Maven 镜像)
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           AJAR="$SDK/platforms/android-35/android.jar"
           if [ ! -f "$AJAR" ]; then
             AJAR=$(ls -d "$SDK"/platforms/android-*/android.jar | sort -V | tail -n 1)
           fi
-          echo "AJAR=$AJAR"
           cp "$AJAR" ../android-all.jar
-
-          # 处理脚本换行符并赋权
           sed -i 's/\r$//' build.sh
           chmod +x build.sh
-          ls -lh ../api-82.jar ../android-all.jar
+
+      - name: Patch source for IME blank bar
+        run: |
+          python3 - <<'PY'
+          import glob, re, sys
+          files = [f for f in glob.glob('**/*.java', recursive=True) if '/build/' not in f]
+          target = None
+          txt = ''
+          for f in files:
+              s = open(f, 'r', encoding='utf-8', errors='ignore').read()
+              if 'handleLoadPackage' in s:
+                  target = f
+                  txt = s
+                  break
+          if not target:
+              print('ERROR: handleLoadPackage not found')
+              sys.exit(1)
+
+          if 'octHideBlankBarFix' not in txt:
+              m = re.search(r'(void\s+handleLoadPackage\s*\([^)]*\)[^{]*\{)', txt)
+              if not m:
+                  print('ERROR: method signature not matched')
+                  sys.exit(1)
+
+              inject_call = '\n        try { octHideBlankBarFix(lpparam); } catch (Throwable ignored) {}\n'
+              txt = txt[:m.end()] + inject_call + txt[m.end():]
+
+              helper = '''
+    private static void octHideBlankBarFix(de.robv.android.xposed.XC_LoadPackage.LoadPackageParam lpparam) {
+        String pkg = lpparam.packageName;
+        if ("com.google.android.inputmethod.latin".equals(pkg) || pkg.contains("inputmethod")) {
+            try {
+                de.robv.android.xposed.XposedHelpers.findAndHookMethod(
+                    "android.inputmethodservice.InputMethodService",
+                    lpparam.classLoader,
+                    "canImeRenderGesturalNavButtons",
+                    new de.robv.android.xposed.XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            param.setResult(false);
+                        }
+                    }
+                );
+            } catch (Throwable ignored) {}
+
+            String[] views = new String[] {
+                "android.inputmethodservice.navigationbar.NavigationBarInflaterView",
+                "android.inputmethodservice.navigationbar.NavigationBarView"
+            };
+            for (String cls : views) {
+                try {
+                    de.robv.android.xposed.XposedHelpers.findAndHookMethod(
+                        cls,
+                        lpparam.classLoader,
+                        "onMeasure",
+                        int.class, int.class,
+                        new de.robv.android.xposed.XC_MethodHook() {
+                            @Override
+                            protected void beforeHookedMethod(MethodHookParam param) {
+                                try {
+                                    android.view.View v = (android.view.View) param.thisObject;
+                                    v.setVisibility(android.view.View.GONE);
+                                    param.args[0] = android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.EXACTLY);
+                                    param.args[1] = android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.EXACTLY);
+                                } catch (Throwable ignored) {}
+                            }
+                        }
+                    );
+                } catch (Throwable ignored) {}
+            }
+        }
+    }
+'''
+              idx = txt.rfind('}')
+              txt = txt[:idx] + helper + '\n' + txt[idx:]
+              open(target, 'w', encoding='utf-8').write(txt)
+              print('Patched:', target)
+          else:
+              print('Already patched:', target)
+          PY
 
       - name: Build
         run: ./build.sh
@@ -55,8 +125,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: HideNavPill-apk
+          name: HideNavPill-patched-apk
           path: |
             *.apk
             **/*.apk
-          # 注意：这里不再包含 ../*.apk，因为上传路径不允许使用 ..

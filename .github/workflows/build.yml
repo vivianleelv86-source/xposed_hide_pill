@@ -42,6 +42,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import glob, re, sys
+
           files = [f for f in glob.glob('**/*.java', recursive=True) if '/build/' not in f]
           target = None
           txt = ''
@@ -51,71 +52,67 @@ jobs:
                   target = f
                   txt = s
                   break
+
           if not target:
               print('ERROR: handleLoadPackage not found')
               sys.exit(1)
 
-          if 'octHideBlankBarFix' not in txt:
-              m = re.search(r'(void\s+handleLoadPackage\s*\([^)]*\)[^{]*\{)', txt)
-              if not m:
-                  print('ERROR: method signature not matched')
-                  sys.exit(1)
-
-              inject_call = '\n        try { octHideBlankBarFix(lpparam); } catch (Throwable ignored) {}\n'
-              txt = txt[:m.end()] + inject_call + txt[m.end():]
-
-              helper = '''
-    private static void octHideBlankBarFix(de.robv.android.xposed.XC_LoadPackage.LoadPackageParam lpparam) {
-        String pkg = lpparam.packageName;
-        if ("com.google.android.inputmethod.latin".equals(pkg) || pkg.contains("inputmethod")) {
-            try {
-                de.robv.android.xposed.XposedHelpers.findAndHookMethod(
-                    "android.inputmethodservice.InputMethodService",
-                    lpparam.classLoader,
-                    "canImeRenderGesturalNavButtons",
-                    new de.robv.android.xposed.XC_MethodHook() {
-                        @Override
-                        protected void beforeHookedMethod(MethodHookParam param) {
-                            param.setResult(false);
-                        }
-                    }
-                );
-            } catch (Throwable ignored) {}
-
-            String[] views = new String[] {
-                "android.inputmethodservice.navigationbar.NavigationBarInflaterView",
-                "android.inputmethodservice.navigationbar.NavigationBarView"
-            };
-            for (String cls : views) {
-                try {
-                    de.robv.android.xposed.XposedHelpers.findAndHookMethod(
-                        cls,
-                        lpparam.classLoader,
-                        "onMeasure",
-                        int.class, int.class,
-                        new de.robv.android.xposed.XC_MethodHook() {
-                            @Override
-                            protected void beforeHookedMethod(MethodHookParam param) {
-                                try {
-                                    android.view.View v = (android.view.View) param.thisObject;
-                                    v.setVisibility(android.view.View.GONE);
-                                    param.args[0] = android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.EXACTLY);
-                                    param.args[1] = android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.EXACTLY);
-                                } catch (Throwable ignored) {}
-                            }
-                        }
-                    );
-                } catch (Throwable ignored) {}
-            }
-        }
-    }
-'''
-              idx = txt.rfind('}')
-              txt = txt[:idx] + helper + '\n' + txt[idx:]
-              open(target, 'w', encoding='utf-8').write(txt)
-              print('Patched:', target)
-          else:
+          if 'octHideBlankBarFix' in txt:
               print('Already patched:', target)
+              sys.exit(0)
+
+          m = re.search(r'(void\s+handleLoadPackage\s*\([^)]*\)[^{]*\{)', txt)
+          if not m:
+              print('ERROR: handleLoadPackage signature not matched')
+              sys.exit(1)
+
+          inject_call = '\n        try { octHideBlankBarFix(lpparam); } catch (Throwable ignored) {}\n'
+          txt = txt[:m.end()] + inject_call + txt[m.end():]
+
+          helper = '''
+              private static void octHideBlankBarFix(de.robv.android.xposed.XC_LoadPackage.LoadPackageParam lpparam) {
+                  String pkg = lpparam.packageName;
+                  if ("com.google.android.inputmethod.latin".equals(pkg) || pkg.contains("inputmethod")) {
+                      try {
+                          Class<?> imeClass = de.robv.android.xposed.XposedHelpers.findClass("android.inputmethodservice.InputMethodService", lpparam.classLoader);
+                          de.robv.android.xposed.XposedBridge.hookAllMethods(imeClass, "canImeRenderGesturalNavButtons", new de.robv.android.xposed.XC_MethodHook() {
+                              @Override
+                              protected void beforeHookedMethod(de.robv.android.xposed.XC_MethodHook.MethodHookParam param) {
+                                  param.setResult(false);
+                              }
+                          });
+                      } catch (Throwable ignored) {}
+
+                      String[] views = new String[] {
+                          "android.inputmethodservice.navigationbar.NavigationBarInflaterView",
+                          "android.inputmethodservice.navigationbar.NavigationBarView"
+                      };
+                      for (String clsName : views) {
+                          try {
+                              Class<?> vcls = de.robv.android.xposed.XposedHelpers.findClass(clsName, lpparam.classLoader);
+                              de.robv.android.xposed.XposedBridge.hookAllMethods(vcls, "onMeasure", new de.robv.android.xposed.XC_MethodHook() {
+                                  @Override
+                                  protected void beforeHookedMethod(de.robv.android.xposed.XC_MethodHook.MethodHookParam param) {
+                                      try {
+                                          android.view.View v = (android.view.View) param.thisObject;
+                                          v.setVisibility(android.view.View.GONE);
+                                          if (param.args != null && param.args.length >= 2) {
+                                              param.args[0] = android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.EXACTLY);
+                                              param.args[1] = android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.EXACTLY);
+                                          }
+                                      } catch (Throwable ignored) {}
+                                  }
+                              });
+                          } catch (Throwable ignored) {}
+                      }
+                  }
+              }
+          '''
+
+          idx = txt.rfind('}')
+          txt = txt[:idx] + helper + '\n' + txt[idx:]
+          open(target, 'w', encoding='utf-8').write(txt)
+          print('Patched:', target)
           PY
 
       - name: Build
